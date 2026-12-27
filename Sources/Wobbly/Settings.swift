@@ -94,13 +94,6 @@ final class Settings {
         set { defaults.set(newValue, forKey: "titleBarDrag") }
     }
 
-    /// Show Wobbly's menu bar item. Turning it off leaves the event tap and
-    /// effects running; reopening Wobbly restores the item.
-    var showMenuBarIcon: Bool {
-        get { defaults.object(forKey: "showMenuBarIcon") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "showMenuBarIcon") }
-    }
-
     var modifier: DragModifier {
         get { defaults.string(forKey: "modifier").flatMap(DragModifier.init(rawValue:)) ?? .controlCommand }
         set { defaults.set(newValue.rawValue, forKey: "modifier") }

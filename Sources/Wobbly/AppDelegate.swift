@@ -78,10 +78,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func handleReopenRequest() {
-        if !settings.showMenuBarIcon {
-            settings.showMenuBarIcon = true
-            statusItem?.isVisible = true
-        }
         if !Permissions.accessibilityGranted(prompt: false) || !Permissions.screenCaptureGranted {
             showOnboarding()
         } else {
@@ -144,7 +140,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
-        item.isVisible = settings.showMenuBarIcon
         statusItem = item
     }
 
@@ -154,10 +149,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let enabled = NSMenuItem(title: "Wobbly Enabled", action: #selector(toggleEnabled), keyEquivalent: "")
         enabled.state = settings.enabled ? .on : .off
         menu.addItem(enabled)
-
-        let menuBarIcon = NSMenuItem(title: "Show Menu Bar Icon", action: #selector(toggleMenuBarIcon), keyEquivalent: "")
-        menuBarIcon.state = settings.showMenuBarIcon ? .on : .off
-        menu.addItem(menuBarIcon)
         menu.addItem(.separator())
 
         let titleBar = NSMenuItem(title: "Drag from Title Bar", action: #selector(toggleTitleBarDrag), keyEquivalent: "")
@@ -282,11 +273,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleEnabled() {
         settings.enabled.toggle()
         if !settings.enabled { controller?.cancelAll() }
-    }
-
-    @objc private func toggleMenuBarIcon() {
-        settings.showMenuBarIcon.toggle()
-        statusItem?.isVisible = settings.showMenuBarIcon
     }
 
     private func addSlider(to menu: NSMenu, _ title: String, _ value: Double, _ range: ClosedRange<Double>,
