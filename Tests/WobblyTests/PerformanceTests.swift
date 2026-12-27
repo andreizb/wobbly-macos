@@ -18,6 +18,21 @@ final class PerformanceTests: XCTestCase {
         if ProcessInfo.processInfo.environment["WOBBLY_BENCH"] == "1" { print("BENCH busy AX ms", elapsed * 1000) }
     }
 
+    func testTitleProbeAndObserverSetupNeverWaitOnBlockedWindowQueue() {
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let gate = DispatchSemaphore(value: 0)
+        AXBridge.queue(for: pid).async { _ = gate.wait(timeout: .now() + 1) }
+        defer { gate.signal() }
+
+        let probe = DispatchSemaphore(value: 0)
+        AXBridge.probeQueue(for: pid).async { probe.signal() }
+        XCTAssertEqual(probe.wait(timeout: .now() + .milliseconds(100)), .success)
+
+        let observer = DispatchSemaphore(value: 0)
+        WindowObserver.setupQueue.async { observer.signal() }
+        XCTAssertEqual(observer.wait(timeout: .now() + .milliseconds(100)), .success)
+    }
+
     func testCenterCancelsQueuedMoveAndRapidDragOnlyAppliesLatest() {
         let pid = ProcessInfo.processInfo.processIdentifier
         let stub = AXUIElementCreateApplication(pid)

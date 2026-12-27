@@ -9,13 +9,15 @@ import AppKit
 private func _AXUIElementGetWindow(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
 
 /// Access to other apps' windows through the public Accessibility API.
-/// Every call is IPC with the owning app, so they run on that app's `queue` and never on the main thread.
+/// Every call is IPC with the owning app, so they run off the main thread.
 enum AXBridge {
     private static let queuesLock = NSLock()
     private static var queues: [pid_t: DispatchQueue] = [:]
+    private static var probeQueues: [pid_t: DispatchQueue] = [:]
 
-    /// One serial queue per app: calls to the same app keep their order, but a slow app
-    /// can't hold up the window the user has just grabbed in another one.
+    /// One serial queue per app for ordered window mutations (moves, raises).
+    /// Calls to the same app keep their order, but a slow app can't hold up the
+    /// window the user has just grabbed in another one.
     static func queue(for pid: pid_t) -> DispatchQueue {
         queuesLock.lock()
         defer { queuesLock.unlock() }
@@ -29,6 +31,18 @@ enum AXBridge {
         var pid: pid_t = 0
         AXUIElementGetPid(element, &pid)
         return queue(for: pid)
+    }
+
+    /// Read-only gesture validation must never queue behind slow mutations or
+    /// background Accessibility setup: a grab is recognized from the event tap
+    /// within a few milliseconds or handed to native window dragging.
+    static func probeQueue(for pid: pid_t) -> DispatchQueue {
+        queuesLock.lock()
+        defer { queuesLock.unlock() }
+        if let queue = probeQueues[pid] { return queue }
+        let queue = DispatchQueue(label: "wobbly.ax-probe.\(pid)", qos: .userInteractive, attributes: .concurrent)
+        probeQueues[pid] = queue
+        return queue
     }
 
     static func findWindow(_ info: WindowInfo, hitPoint: CGPoint) -> AXUIElement? {
@@ -81,7 +95,7 @@ enum AXBridge {
             self.point = point
             started.enter()
             done.enter()
-            AXBridge.queue(for: info.pid).async { [self] in
+            AXBridge.probeQueue(for: info.pid).async { [self] in
                 started.leave()
                 defer { done.leave() }
                 guard ProcessInfo.processInfo.systemUptime - start < 0.1 else { return }
@@ -108,7 +122,7 @@ enum AXBridge {
     static func shortcutCandidate(_ info: WindowInfo, at point: CGPoint) -> AXUIElement? {
         let box = ResultBox()
         let group = DispatchGroup()
-        queue(for: info.pid).async(group: group) {
+        probeQueue(for: info.pid).async(group: group) {
             guard let window = findWindow(info, hitPoint: point), windowID(of: window) == info.id else { return }
             AXUIElementSetMessagingTimeout(window, 0.18)
             guard !isFullScreen(window) else { return }

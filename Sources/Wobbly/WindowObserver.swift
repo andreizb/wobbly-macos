@@ -9,6 +9,12 @@ import AppKit
 /// Only the frontmost app is observed: it's the only one that can be maximized with a click or shortcut.
 @MainActor
 final class WindowObserver {
+    /// Accessibility observer setup is independent of window moves and title
+    /// probes. It can be slow for a freshly activated app and must never sit
+    /// ahead of a drag's AX validation on the shared per-app queue.
+    nonisolated static let setupQueue = DispatchQueue(
+        label: "wobbly.window-observer", qos: .utility, attributes: .concurrent)
+
     var onResize: ((AXUIElement, pid_t) -> Void)?
 
     private var observer: AXObserver?
@@ -32,8 +38,9 @@ final class WindowObserver {
 
         observedPID = pid
         // Activation often coincides with the first drag. Never wait for the
-        // newly active app's AX server on the display run loop.
-        AXBridge.queue(for: pid).async { [self] in
+        // newly active app's AX server on the display run loop or on the queue
+        // that validates and moves the dragged window.
+        Self.setupQueue.async { [self] in
             var created: AXObserver?
             guard AXObserverCreate(pid, observerCallback, &created) == .success, let observer = created else { return }
             let refcon = Unmanaged.passUnretained(self).toOpaque()
@@ -46,6 +53,7 @@ final class WindowObserver {
             if AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
                let windows = value as? [AXUIElement] {
                 for window in windows {
+                    AXUIElementSetMessagingTimeout(window, 0.25)
                     AXObserverAddNotification(observer, window, kAXResizedNotification as CFString, refcon)
                 }
             }

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Title-bar drags after activating a window.** Accessibility observer setup no longer blocks title-bar validation, so every drag after the first wobbles instead of falling back to native window movement.
 - **No capture before a drag.** ScreenCaptureKit work starts only after a real drag movement, so hovering, plain title-bar clicks, and settings or toolbar tab presses never trigger the Screen Recording indicator.
 - Add one-line `curl -fsSL … | bash` installer and atomic upgrader (`install.sh` + `scripts/installer.py`) with isolated temporary builds, signing-identity preservation, rollback, and verification.
 - Add native first-launch Setup Assistant, `SMAppService.mainApp` Launch at Login registration, and graceful single-instance upgrade handoff.
