@@ -451,10 +451,11 @@ final class WobblyController: NSObject {
         let local = CGPoint(x: point.x - info.frame.minX, y: point.y - info.frame.minY)
         guard local.y >= Self.resizeBorder, local.y <= 120,
               local.x >= Self.resizeBorder, info.frame.width - local.x >= Self.resizeBorder else { return false }
-        guard let ax = AXBridge.titleBarCandidate(info, at: point, prepared: preparedTitle),
+        guard let candidate = AXBridge.titleBarCandidate(info, at: point, prepared: preparedTitle),
               let downEvent = event.copy() else { return false }
         dragGate.press(at: point)
-        pendingClick = PendingClick(window: info, point: point, ax: ax, downEvent: downEvent)
+        let current = WindowInfo(id: info.id, pid: info.pid, frame: candidate.frame)
+        pendingClick = PendingClick(window: current, point: point, ax: candidate.window, downEvent: downEvent)
         startSafety()
         return true
     }

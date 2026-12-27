@@ -80,6 +80,15 @@ enum AXBridge {
         kAXWindowRole as String, kAXToolbarRole as String, kAXGroupRole as String, kAXStaticTextRole as String,
     ]
 
+    /// The AX window and its frame at validation time. The frame is re-read
+    /// from the window because a resize can leave the event's cached frame
+    /// stale, which used to make the title-bar height check fail until the
+    /// next click.
+    struct TitleBarCandidate {
+        let window: AXUIElement
+        let frame: CGRect
+    }
+
     /// Bounded title validation only for the explicit Fn-Control gesture.
     /// This probe only checks the Accessibility target.
     final class TitleProbe: @unchecked Sendable {
@@ -88,7 +97,7 @@ enum AXBridge {
         private let start = ProcessInfo.processInfo.systemUptime
         private let started = DispatchGroup()
         private let done = DispatchGroup()
-        private var window: AXUIElement?
+        private var candidate: TitleBarCandidate?
 
         init(_ info: WindowInfo, at point: CGPoint) {
             self.info = info
@@ -99,7 +108,7 @@ enum AXBridge {
                 started.leave()
                 defer { done.leave() }
                 guard ProcessInfo.processInfo.systemUptime - start < 0.2 else { return }
-                window = AXBridge.titleBarWindow(info, at: point)
+                candidate = AXBridge.titleBarWindow(info, at: point)
             }
         }
 
@@ -108,13 +117,13 @@ enum AXBridge {
             point == location && ProcessInfo.processInfo.systemUptime - start < 0.25
         }
 
-        func result() -> AXUIElement? {
+        func result() -> TitleBarCandidate? {
             // A blocked application must not hold up the global event tap, but
             // Electron surfaces can take tens of milliseconds to answer.
             let now = DispatchTime.now()
             guard started.wait(timeout: now + .milliseconds(10)) == .success,
                   done.wait(timeout: now + .milliseconds(80)) == .success else { return nil }
-            return window
+            return candidate
         }
     }
 
@@ -133,7 +142,7 @@ enum AXBridge {
         return box.window
     }
 
-    static func titleBarCandidate(_ info: WindowInfo, at point: CGPoint, prepared: TitleProbe? = nil) -> AXUIElement? {
+    static func titleBarCandidate(_ info: WindowInfo, at point: CGPoint, prepared: TitleProbe? = nil) -> TitleBarCandidate? {
         if let prepared, prepared.matches(info, at: point) { return prepared.result() }
         return TitleProbe(info, at: point).result()
     }
@@ -142,20 +151,21 @@ enum AXBridge {
     /// The bar height is inferred from the close button, which macOS centers vertically in it;
     /// windows without a close button (games, borderless windows) are skipped.
     /// Called from the event tap, so it uses a short timeout.
-    static func titleBarWindow(_ info: WindowInfo, at point: CGPoint) -> AXUIElement? {
+    static func titleBarWindow(_ info: WindowInfo, at point: CGPoint) -> TitleBarCandidate? {
         guard let hit = hitTest(info.pid, at: point, timeout: 0.1).map({ limit($0, 0.1) }),
               let window = draggableWindow(from: hit) ?? surfaceWindow(hit, info: info),
+              let current = frame(of: window),
               let close = element(window, kAXCloseButtonAttribute).map({ limit($0, 0.1) }),
               let closeFrame = frame(of: close),
-              info.frame.contains(CGPoint(x: closeFrame.midX, y: closeFrame.midY)) else { return nil }
+              current.contains(CGPoint(x: closeFrame.midX, y: closeFrame.midY)) else { return nil }
 
-        let height = 2 * (closeFrame.midY - info.frame.minY)
-        guard height >= 20, height <= 120, point.y - info.frame.minY <= height else { return nil }
+        let height = 2 * (closeFrame.midY - current.minY)
+        guard height >= 20, height <= 120, point.y - current.minY <= height else { return nil }
         guard !hasFocusedSheet(window, pid: info.pid),
-              windowID(of: window).map({ $0 == info.id }) ?? (frame(of: window).map { matches($0, info.frame) } ?? false),
+              windowID(of: window).map({ $0 == info.id }) ?? matches(current, info.frame),
               !isFullScreen(window) else { return nil }
         AXUIElementSetMessagingTimeout(window, 0.18)
-        return window
+        return TitleBarCandidate(window: window, frame: current)
     }
 
     /// During Customize Toolbar, Safari still hit-tests parts of the toolbar as draggable
@@ -178,13 +188,14 @@ enum AXBridge {
 
     /// Web/Electron title strips expose the whole window as a non-control
     /// accessibility group, sometimes behind a rejected container. The title
-    /// strip is already bounded to the top 120 pt and every interactive role
-    /// (button, text field, menu) is excluded, so accept the app's window here
-    /// instead of handing the drag back to the native window server.
+    /// strip is already bounded to the top 120 pt and text fields/menus are
+    /// excluded. Toolbar buttons are accepted because a press without motion
+    /// is replayed unchanged; a drag on the title strip starts the wobble.
     private static func surfaceWindow(_ hit: AXUIElement, info: WindowInfo) -> AXUIElement? {
         let surfaceRoles: Set<String> = [
             kAXGroupRole as String, kAXScrollAreaRole as String, kAXToolbarRole as String,
-            kAXStaticTextRole as String, "AXWebArea",
+            kAXStaticTextRole as String, kAXButtonRole as String, kAXMenuButtonRole as String,
+            "AXWebArea",
         ]
         guard let role = role(of: hit), surfaceRoles.contains(role) else { return nil }
         let app = AXUIElementCreateApplication(info.pid)
