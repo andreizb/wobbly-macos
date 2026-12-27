@@ -98,7 +98,7 @@ enum AXBridge {
             AXBridge.probeQueue(for: info.pid).async { [self] in
                 started.leave()
                 defer { done.leave() }
-                guard ProcessInfo.processInfo.systemUptime - start < 0.1 else { return }
+                guard ProcessInfo.processInfo.systemUptime - start < 0.2 else { return }
                 window = AXBridge.titleBarWindow(info, at: point)
             }
         }
@@ -109,10 +109,11 @@ enum AXBridge {
         }
 
         func result() -> AXUIElement? {
-            // A blocked application must not hold up the global event tap.
+            // A blocked application must not hold up the global event tap, but
+            // Electron surfaces can take tens of milliseconds to answer.
             let now = DispatchTime.now()
-            guard started.wait(timeout: now + .milliseconds(2)) == .success,
-                  done.wait(timeout: now + .milliseconds(24)) == .success else { return nil }
+            guard started.wait(timeout: now + .milliseconds(10)) == .success,
+                  done.wait(timeout: now + .milliseconds(80)) == .success else { return nil }
             return window
         }
     }
@@ -128,7 +129,7 @@ enum AXBridge {
             guard !isFullScreen(window) else { return }
             box.window = window
         }
-        guard group.wait(timeout: .now() + .milliseconds(32)) == .success else { return nil }
+        guard group.wait(timeout: .now() + .milliseconds(80)) == .success else { return nil }
         return box.window
     }
 
@@ -143,7 +144,7 @@ enum AXBridge {
     /// Called from the event tap, so it uses a short timeout.
     static func titleBarWindow(_ info: WindowInfo, at point: CGPoint) -> AXUIElement? {
         guard let hit = hitTest(info.pid, at: point, timeout: 0.1).map({ limit($0, 0.1) }),
-              let window = draggableWindow(from: hit),
+              let window = draggableWindow(from: hit) ?? surfaceWindow(hit, info: info),
               let close = element(window, kAXCloseButtonAttribute).map({ limit($0, 0.1) }),
               let closeFrame = frame(of: close),
               info.frame.contains(CGPoint(x: closeFrame.midX, y: closeFrame.midY)) else { return nil }
@@ -173,6 +174,25 @@ enum AXBridge {
         // Some apps omit the owning window. Prefer native input in that case.
         guard let owner = element(sheet, kAXWindowAttribute) else { return true }
         return CFEqual(owner, window)
+    }
+
+    /// Web/Electron title strips expose the whole window as a non-control
+    /// accessibility group, sometimes behind a rejected container. The title
+    /// strip is already bounded to the top 120 pt and every interactive role
+    /// (button, text field, menu) is excluded, so accept the app's window here
+    /// instead of handing the drag back to the native window server.
+    private static func surfaceWindow(_ hit: AXUIElement, info: WindowInfo) -> AXUIElement? {
+        let surfaceRoles: Set<String> = [
+            kAXGroupRole as String, kAXScrollAreaRole as String, kAXToolbarRole as String,
+            kAXStaticTextRole as String, "AXWebArea",
+        ]
+        guard let role = role(of: hit), surfaceRoles.contains(role) else { return nil }
+        let app = AXUIElementCreateApplication(info.pid)
+        AXUIElementSetMessagingTimeout(app, 0.1)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement] else { return nil }
+        return windows.first { windowID(of: $0) == info.id } ?? (windows.count == 1 ? windows[0] : nil)
     }
 
     /// Walks up from `hit` to its window and returns it only if every element on the way is draggable.
